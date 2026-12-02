@@ -1,0 +1,16 @@
+services:
+  db:
+    image: postgres:16
+    container_name: miraii-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: miraii
+      POSTGRES_PASSWORD: miraii123
+      POSTGRES_DB: miraii_edu
+    ports:
+      - "5433:5432"
+    volumes:
+      - miraii_pgdata:/var/lib/postgresql/data
+
+volumes:
+  miraii_pgdata:

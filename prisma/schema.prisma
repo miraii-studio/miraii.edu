@@ -1,0 +1,231 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  SUPER_ADMIN
+  GAME_DEV
+  TEACHER
+  STUDENT
+}
+
+enum SchoolStatus {
+  ACTIVE
+  GRACE_PERIOD
+  EXPIRED
+}
+
+enum SubjectMode {
+  LEARNING_MODE
+  ASSESSMENT_MODE
+}
+
+enum ModuleItemType {
+  MATERIAL
+  GAME_SLOT
+}
+
+enum GameStatus {
+  IN_DEVELOPMENT
+  PUBLISHED
+}
+
+enum QuestionType {
+  MULTIPLE_CHOICE
+  ESSAY
+}
+
+// [EXT] Status pengerjaan kuis; PENDING_REVIEW sesuai Edge Case #2
+enum SubmissionStatus {
+  IN_PROGRESS
+  PENDING_REVIEW
+  GRADED
+}
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role
+  createdAt    DateTime @default(now())
+
+  // [EXT] Sekolah tempat guru terdaftar (diisi saat guru join via school_code).
+  schoolId String?
+  school   School? @relation("SchoolTeachers", fields: [schoolId], references: [id])
+
+  teacherSubjects Subject[]    @relation("TeacherSubjects")
+  enrollments     Enrollment[]
+  submissions     Submission[]
+
+  @@index([role])
+  @@index([schoolId])
+}
+
+model School {
+  id            String       @id @default(uuid())
+  name          String
+  schoolCode    String       @unique
+  maxSubjects   Int          @default(10)
+  maxStorageMb  Int          @default(1000)
+  usedStorageMb Float        @default(0)
+  contractStart DateTime
+  contractEnd   DateTime
+  status        SchoolStatus @default(ACTIVE)
+  createdAt     DateTime     @default(now())
+  // [EXT] Soft-delete saat EXPIRED (PRD 3.1)
+  deletedAt     DateTime?
+  // [EXT] Suspend manual oleh Super Admin (PRD matriks: "CRUD, Renew & Suspend")
+  isSuspended   Boolean      @default(false)
+
+  subjects Subject[]
+  teachers User[]    @relation("SchoolTeachers")
+
+  @@index([status])
+  @@index([contractEnd])
+}
+
+model Subject {
+  id             String      @id @default(uuid())
+  schoolId       String
+  teacherId      String
+  title          String
+  subjectCode    String      @unique
+  currentMode    SubjectMode @default(LEARNING_MODE)
+  // [EXT] Show/Hide nilai ke siswa (PRD 3.2, is_score_visible)
+  isScoreVisible Boolean     @default(false)
+  createdAt      DateTime    @default(now())
+
+  school      School       @relation(fields: [schoolId], references: [id])
+  teacher     User         @relation("TeacherSubjects", fields: [teacherId], references: [id])
+  modules     Module[]
+  enrollments Enrollment[]
+
+  @@index([schoolId])
+  @@index([teacherId])
+}
+
+model Enrollment {
+  id        String   @id @default(uuid())
+  studentId String
+  subjectId String
+  joinedAt  DateTime @default(now())
+
+  student User    @relation(fields: [studentId], references: [id])
+  subject Subject @relation(fields: [subjectId], references: [id])
+
+  @@unique([studentId, subjectId])
+  @@index([subjectId])
+}
+
+// ---------------------------------------------------------------------------
+// [EXT] Model Phase 2–3
+// ---------------------------------------------------------------------------
+
+model Module {
+  id         String   @id @default(uuid())
+  subjectId  String
+  title      String
+  orderIndex Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  subject Subject      @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  items   ModuleItem[]
+  quiz    Quiz?
+
+  @@index([subjectId, orderIndex])
+}
+
+model ModuleItem {
+  id          String         @id @default(uuid())
+  moduleId    String
+  type        ModuleItemType
+  orderIndex  Int            @default(0)
+  title       String
+  description String?
+
+  filePath      String? // path di Object Storage (untuk orphan cleanup)
+  fileName      String? // nama asli file untuk ditampilkan
+  fileUrl       String?
+  fileSizeBytes Int?
+  videoEmbedUrl String? // YouTube Unlisted / Google Drive embed
+
+  // GAME_SLOT
+  learningGoal    String?
+  keyConcepts     String?
+  themePreference String?
+  gameStatus      GameStatus? @default(IN_DEVELOPMENT)
+  webglUrl        String?
+
+  createdAt DateTime @default(now())
+
+  module Module @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@index([moduleId, orderIndex])
+  @@index([type, gameStatus])
+}
+
+model Quiz {
+  id       String @id @default(uuid())
+  moduleId String @unique
+  title    String
+
+  module      Module       @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  questions   Question[]
+  submissions Submission[]
+}
+
+model Question {
+  id             String       @id @default(uuid())
+  quizId         String
+  type           QuestionType
+  orderIndex     Int          @default(0)
+  text           String
+  imageUrl       String?
+  imagePath      String?
+  imageSizeBytes Int?
+  options        Json? // ["A", "B", "C", "D"] untuk MULTIPLE_CHOICE
+  correctOption  Int? // index jawaban benar
+  points         Int          @default(1)
+
+  quiz    Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  answers Answer[]
+
+  @@index([quizId, orderIndex])
+}
+
+model Submission {
+  id          String           @id @default(uuid())
+  quizId      String
+  studentId   String
+  status      SubmissionStatus @default(IN_PROGRESS)
+  startedAt   DateTime         @default(now())
+  submittedAt DateTime?
+  score       Float?
+
+  quiz    Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  student User     @relation(fields: [studentId], references: [id])
+  answers Answer[]
+
+  @@unique([quizId, studentId])
+  @@index([studentId])
+}
+
+model Answer {
+  id             String  @id @default(uuid())
+  submissionId   String
+  questionId     String
+  selectedOption Int?
+  essayText      String?
+  score          Float?
+  teacherNote    String?
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  question   Question   @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([submissionId, questionId])
+}
